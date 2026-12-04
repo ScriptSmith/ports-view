@@ -14,6 +14,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 const DEFAULT_UPDATE_INTERVAL = 30; // seconds
 const MAX_VISIBLE_ROWS = 200;       // hard cap so a runaway host can't build a giant menu
 const CLK_TCK = 100;                // USER_HZ — 100 on effectively all modern Linux
+const MAX_CMDLINE_CHARS = 400;      // wrapped cmdlines beyond this are cut, so a huge classpath can't flood the menu
 
 // Pull all process (name, pid) pairs out of an ss "users:((...))" field.
 const PROC_RE = /\("([^"]+)",pid=(\d+)/g;
@@ -29,6 +30,7 @@ class PortsViewIndicator extends PanelMenu.Button {
         this._scanning = false;
         this._ports = [];        // last parsed result
         this._systemUptime = null;
+        this._myUid = undefined; // lazily read, cached for the process lifetime
 
         // Panel: a network icon plus a live count of the user's own listening ports.
         this._box = new St.BoxLayout({
@@ -249,8 +251,49 @@ class PortsViewIndicator extends PanelMenu.Button {
         return address === '::1' || address.startsWith('127.');
     }
 
+    // "Owned" means at least one of the port's processes is visible to us.
+    // Unless the setting says otherwise, a visible process belonging to a
+    // different user (only possible with elevated privileges) still counts.
     _isOwned(rec) {
-        return rec.procs.size > 0;
+        if (rec.procs.size === 0) {
+            return false;
+        }
+        if (this._settings.get_boolean('count-other-users-ports-as-yours')) {
+            return true;
+        }
+        const myUid = this._getMyUid();
+        if (myUid == null) {
+            return true; // can't verify — fall back to the visibility heuristic
+        }
+        for (const pid of rec.procs.keys()) {
+            if (this._readUid(pid) === myUid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    _getMyUid() {
+        if (this._myUid === undefined) {
+            this._myUid = this._readUid('self');
+        }
+        return this._myUid;
+    }
+
+    // Read the (real) UID of a pid from /proc/<pid>/status. Returns null if
+    // the process is gone or the file isn't readable.
+    _readUid(pid) {
+        try {
+            const [ok, bytes] = GLib.file_get_contents(`/proc/${pid}/status`);
+            if (ok) {
+                const text = new TextDecoder().decode(bytes);
+                const m = text.match(/^Uid:\s*(\d+)/m);
+                if (m) {
+                    return parseInt(m[1], 10);
+                }
+            }
+        } catch (e) { /* not readable */ }
+        return null;
     }
 
     _setError(message) {
@@ -417,13 +460,17 @@ class PortsViewIndicator extends PanelMenu.Button {
             this._addMeta(menu, `Uptime: ${this._formatUptime(meta.uptimeSecs)} (started ${this._formatStarted(meta.uptimeSecs)})`);
         }
         if (meta.cwd) {
-            this._addMeta(menu, `Dir: ${meta.cwd}`);
+            this._addMeta(menu, `Dir: ${this._shortenHome(meta.cwd)}`);
         }
         if (meta.exe) {
-            this._addMeta(menu, `Exe: ${meta.exe}`);
+            this._addMeta(menu, `Exe: ${this._shortenHome(meta.exe)}`);
         }
         if (meta.cmdline) {
-            this._addMeta(menu, `Cmd: ${meta.cmdline}`);
+            let cmd = this._shortenHome(meta.cmdline);
+            if (cmd.length > MAX_CMDLINE_CHARS) {
+                cmd = `${cmd.slice(0, MAX_CMDLINE_CHARS)}…`;
+            }
+            this._addMeta(menu, `Cmd: ${cmd}`);
         }
 
         const stopItem = new PopupMenu.PopupMenuItem('Stop (SIGTERM)');
@@ -438,13 +485,29 @@ class PortsViewIndicator extends PanelMenu.Button {
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
     }
 
-    // An informational, non-interactive, ellipsized row.
+    // An informational, non-interactive row. Long values (paths, cmdlines)
+    // wrap onto extra lines rather than being cut off.
     _addMeta(menu, text) {
         const item = new PopupMenu.PopupMenuItem(text);
         item.setSensitive(false);
         item.label.add_style_class_name('ports-view-meta');
-        item.label.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
+        const clutterText = item.label.clutter_text;
+        clutterText.set_ellipsize(Pango.EllipsizeMode.NONE);
+        clutterText.set_line_wrap(true);
+        clutterText.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);
         menu.addMenuItem(item);
+    }
+
+    // Replace the user's home directory prefix with "~" wherever it appears.
+    _shortenHome(text) {
+        const home = GLib.get_home_dir();
+        if (!home || home === '/') {
+            return text;
+        }
+        if (text === home) {
+            return '~';
+        }
+        return text.split(`${home}/`).join('~/');
     }
 
     _signalProcess(pid, signal) {

@@ -17,6 +17,11 @@
       <summary>Only network-exposed ports</summary>
       <description>Hide ports that are only bound to the loopback interface</description>
     </key>
+    <key name="count-other-users-ports-as-yours" type="b">
+      <default>true</default>
+      <summary>Count other users' ports as yours</summary>
+      <description>When a port's owning process is visible but belongs to another user (e.g. when running with elevated privileges), group it under "Your ports" anyway. Disable to only count ports whose owning process actually matches your user.</description>
+    </key>
     <key name="watch-enabled" type="b">
       <default>false</default>
       <summary>Watch port ranges</summary>

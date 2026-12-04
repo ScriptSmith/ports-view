@@ -42,7 +42,8 @@
 }
 
 /* Metadata rows (dir, exe, cmd, …): same typeface/size as the rest, just
-   dimmed, and width-capped so long cmdlines don't widen the menu. */
+   dimmed, and width-capped so long paths and cmdlines wrap instead of
+   widening the menu. */
 .ports-view-meta {
     color: rgba(255, 255, 255, 0.75);
     max-width: 290px;

@@ -51,6 +51,16 @@ export default class PortsViewPreferences extends ExtensionPreferences {
         settings.bind('only-exposed', exposedRow, 'active', 0);
         group.add(exposedRow);
 
+        // Whether other users' ports (visible only when running with elevated
+        // privileges) are grouped under "Your ports".
+        const otherUsersRow = new Adw.SwitchRow({
+            title: "Count other users' ports as yours",
+            subtitle: 'When a visible process belongs to another user, still count it ' +
+                'as one of "your ports". Only matters when running with elevated privileges.',
+        });
+        settings.bind('count-other-users-ports-as-yours', otherUsersRow, 'active', 0);
+        group.add(otherUsersRow);
+
         // Watched ranges — when enabled, the menu only lists ports inside these
         // ranges. Any number of ranges can be added.
         const watchGroup = new Adw.PreferencesGroup({
